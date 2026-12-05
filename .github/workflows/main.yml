@@ -1,0 +1,177 @@
+name: Build Windows 8.1 32-bit (x86)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+
+jobs:
+  build-win81-x86:
+    runs-on: windows-latest
+
+    steps:
+      - name: Clone VirtualGamePad-PC 0.4.1 with submodules
+        shell: pwsh
+        run: |
+          git clone --recurse-submodules --depth 1 --branch v0.4.1 https://github.com/kitswas/VirtualGamePad-PC.git repo 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            git clone --recurse-submodules --depth 1 https://github.com/kitswas/VirtualGamePad-PC.git repo
+          }
+
+      - name: Patch source for Windows 8.1 32-bit and Qt 5.15
+        shell: pwsh
+        working-directory: repo
+        run: |
+          @'
+          from pathlib import Path
+
+          # 1. CMakeLists.txt
+          cm = Path("CMakeLists.txt").read_text(encoding="utf-8")
+          cm = cm.replace("set(CMAKE_CXX_STANDARD 20)", "set(CMAKE_CXX_STANDARD 17)")
+          cm = cm.replace(
+              "find_package(Qt6 REQUIRED COMPONENTS Core Widgets Network)",
+              "find_package(QT NAMES Qt6 Qt5 REQUIRED COMPONENTS Core Widgets Network)\n"
+              "find_package(Qt${QT_VERSION_MAJOR} REQUIRED COMPONENTS Core Widgets Network)\n"
+              "option(ENABLE_WINRT_GAMEPAD \"Enable Win10+ WinRT Gamepad\" OFF)"
+          )
+          cm = cm.replace("include(CppWinRT)", "if(ENABLE_WINRT_GAMEPAD)\n        include(CppWinRT)\n    endif()")
+          cm = cm.replace(
+              "qt_add_executable(VGamepadPC\n    ${PROJECT_SOURCES}\n)",
+              "if(QT_VERSION_MAJOR GREATER_EQUAL 6)\n    qt_add_executable(VGamepadPC ${PROJECT_SOURCES})\nelse()\n    add_executable(VGamepadPC WIN32 ${PROJECT_SOURCES})\nendif()"
+          )
+          cm = cm.replace(
+              "    target_link_libraries(VGamepadPC PRIVATE\n        cppwinrt\n        WindowsApp\n    )",
+              "    target_compile_definitions(VGamepadPC PRIVATE _WIN32_WINNT=0x0603 WINVER=0x0603)\n"
+              "    if(ENABLE_WINRT_GAMEPAD)\n"
+              "        target_compile_definitions(VGamepadPC PRIVATE ENABLE_WINRT_GAMEPAD)\n"
+              "        target_link_libraries(VGamepadPC PRIVATE cppwinrt WindowsApp)\n"
+              "    endif()"
+          )
+          Path("CMakeLists.txt").write_text(cm, encoding="utf-8")
+
+          # 2. Manifest (Windows 8.1 GUID)
+          Path("res/VGamepadPC.exe.manifest").write_text("""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+          <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+            <assemblyIdentity type="win32" name="io.github.kitswas.VirtualGamePad" version="1.0.0.0" processorArchitecture="*" />
+            <trustInfo xmlns="urn:schemas-microsoft-com:asm.v2">
+              <security><requestedPrivileges><requestedExecutionLevel level="asInvoker" uiAccess="false" /></requestedPrivileges></security>
+            </trustInfo>
+            <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1">
+              <application>
+                <supportedOS Id="{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}" />
+                <supportedOS Id="{1f676c76-80e1-4239-95bb-83d0f6d0da78}" />
+                <supportedOS Id="{4a2f28e3-53b9-4441-ba9c-d69d4a4a6e38}" />
+                <supportedOS Id="{35138b9a-5d96-4fbd-8e2d-a2440225f93a}" />
+              </application>
+            </compatibility>
+          </assembly>
+          """, encoding="utf-8")
+
+          # 3. gamepadSim.hpp
+          Path("src/simulation/gamepadSim.hpp").write_text("""#pragma once
+          #include <QDebug>
+          #include <cmath>
+          #include <cstdint>
+          #if defined(_WIN32) && defined(ENABLE_WINRT_GAMEPAD)
+          #include <winrt/Windows.Gaming.Input.h>
+          #include <winrt/Windows.UI.Input.Preview.Injection.h>
+          #include <winrt/base.h>
+          using winrt::Windows::UI::Input::Preview::Injection::InjectedInputGamepadInfo;
+          using winrt::Windows::UI::Input::Preview::Injection::InputInjector;
+          using WinRTGamepadButtons = winrt::Windows::Gaming::Input::GamepadButtons;
+          #elif defined(__linux__)
+          #include <libevdev/libevdev-uinput.h>
+          #include <libevdev/libevdev.h>
+          #include <linux/input.h>
+          #include <memory>
+          #endif
+          class GamepadInjector {
+          public:
+              GamepadInjector();
+              ~GamepadInjector();
+              GamepadInjector(const GamepadInjector &) = delete;
+              GamepadInjector &operator=(const GamepadInjector &) = delete;
+              GamepadInjector(GamepadInjector &&) = delete;
+              GamepadInjector &operator=(GamepadInjector &&) = delete;
+              void inject();
+          };
+          """, encoding="utf-8")
+
+          # 4. windows/gamepadSim.cpp
+          Path("src/simulation/windows/gamepadSim.cpp").write_text("""#include "../gamepadSim.hpp"
+          #include <stdexcept>
+          GamepadInjector::GamepadInjector() {
+              throw std::runtime_error("Virtual Gamepad requires Windows 10+. Use Keyboard/Mouse mode on Windows 8.1.");
+          }
+          GamepadInjector::~GamepadInjector() = default;
+          void GamepadInjector::inject() {}
+          """, encoding="utf-8")
+
+          # 5. keyboardSim.cpp (C++17)
+          kb = Path("src/simulation/windows/keyboardSim.cpp").read_text(encoding="utf-8")
+          kb = kb.replace("extendedKeys.contains(key)", "extendedKeys.find(key) != extendedKeys.end()")
+          Path("src/simulation/windows/keyboardSim.cpp").write_text(kb, encoding="utf-8")
+
+          # 6. server.cpp (C++17)
+          srv = Path("src/networking/server.cpp").read_text(encoding="utf-8")
+          srv = srv.replace("using enum ParseResult::FailureReason;", "")
+          srv = srv.replace("[[likely]] case IncompleteData:", "case ParseResult::FailureReason::IncompleteData:")
+          srv = srv.replace("case SchemaMismatch:", "case ParseResult::FailureReason::SchemaMismatch:")
+          srv = srv.replace("case DataTooLarge:", "case ParseResult::FailureReason::DataTooLarge:")
+          srv = srv.replace("[[unlikely]] default:", "default:")
+          Path("src/networking/server.cpp").write_text(srv, encoding="utf-8")
+
+          # 7. executor.cpp (C++17 + no WinRT)
+          exe = Path("src/networking/executor.cpp").read_text(encoding="utf-8")
+          exe = exe.replace("else [[unlikely]]", "else")
+          idx = exe.find("bool GamepadExecutor::inject_gamepad_state")
+          head = exe[:idx]
+          tail = """bool GamepadExecutor::inject_gamepad_state(vgp_data_exchange_gamepad_reading const &reading)
+          {
+              Q_UNUSED(reading);
+              return false;
+          }
+          """
+          Path("src/networking/executor.cpp").write_text(head + tail, encoding="utf-8")
+          '@ | python -
+
+      - name: Install Qt 5.15.2 (MinGW 8.1.0 32-bit)
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '5.15.2'
+          host: 'windows'
+          target: 'desktop'
+          arch: 'win32_mingw81'
+          tools: 'tools_mingw,qt.tools.win32_mingw810'
+          set-env: 'true'
+
+      - name: Setup MinGW 32-bit PATH
+        shell: pwsh
+        run: |
+          $mingwBin = Get-ChildItem -Path "C:\Qt\Tools" -Directory -Filter "mingw*32" -ErrorAction SilentlyContinue | Select-Object -First 1 | ForEach-Object { Join-Path $_.FullName "bin" }
+          if (-not $mingwBin -or -not (Test-Path (Join-Path $mingwBin "g++.exe"))) {
+            $mingwBin = Get-ChildItem -Path "${{ env.IQTA_TOOLS }}" -Directory -Filter "mingw*32" -ErrorAction SilentlyContinue | Select-Object -First 1 | ForEach-Object { Join-Path $_.FullName "bin" }
+          }
+          echo "MINGW_BIN=$mingwBin" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          echo "$mingwBin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Configure and Build
+        shell: pwsh
+        working-directory: repo
+        run: |
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DENABLE_WINRT_GAMEPAD=OFF -DCMAKE_C_COMPILER="$env:MINGW_BIN/gcc.exe" -DCMAKE_CXX_COMPILER="$env:MINGW_BIN/g++.exe"
+          cmake --build build --config Release
+          cmake --install build --prefix dist --config Release
+          $qtBin = Join-Path $env:Qt5_Dir "bin"
+          & "$qtBin\windeployqt.exe" --release --no-translations dist/bin/VGamepadPC.exe
+          foreach ($dll in @("libgcc_s_dw2-1.dll", "libstdc++-6.dll", "libwinpthread-1.dll")) {
+            $srcDll = Join-Path $env:MINGW_BIN $dll
+            if (Test-Path $srcDll) { Copy-Item -Force $srcDll dist/bin/ }
+          }
+
+      - name: Upload Windows 8.1 32-bit EXE Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: VirtualGamePad-PC-0.4.1-Win8.1-x86-EXE
+          path: repo/dist/bin/
+          if-no-files-found: error
