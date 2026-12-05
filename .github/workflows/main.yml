@@ -138,6 +138,23 @@ jobs:
           }
           """
           Path("src/networking/executor.cpp").write_text(head + tail, encoding="utf-8")
+
+          # 8. Missing Qt5 headers across source files
+          extra_headers = {
+              "src/main.cpp": ["#include <QDebug>", "#include <QTextStream>"],
+              "src/networking/server.cpp": ["#include <QDebug>"],
+              "src/ui/about.cpp": ["#include <QDebug>", "#include <QApplication>"],
+              "src/ui/badge.cpp": ["#include <QDebug>"],
+              "src/ui/buttoninputbox.cpp": ["#include <QDebug>"],
+              "src/ui/mainmenu.cpp": ["#include <QDebug>"],
+              "src/ui/mainwindow.cpp": ["#include <QDebug>"],
+          }
+          for rel, hdrs in extra_headers.items():
+              p = Path(rel)
+              txt = p.read_text(encoding="utf-8")
+              prefix = "\n".join(h for h in hdrs if h not in txt)
+              if prefix:
+                  p.write_text(prefix + "\n" + txt, encoding="utf-8")
           '@ | python -
 
       - name: Install Qt 5.15.2 (MinGW 8.1.0 32-bit)
