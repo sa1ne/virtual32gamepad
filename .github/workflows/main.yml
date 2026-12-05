@@ -113,13 +113,17 @@ jobs:
           kb = kb.replace("extendedKeys.contains(key)", "extendedKeys.find(key) != extendedKeys.end()")
           Path("src/simulation/windows/keyboardSim.cpp").write_text(kb, encoding="utf-8")
 
-          # 6. server.cpp (C++17)
+          # 6. server.cpp (C++17 + Qt 5.15)
           srv = Path("src/networking/server.cpp").read_text(encoding="utf-8")
           srv = srv.replace("using enum ParseResult::FailureReason;", "")
           srv = srv.replace("[[likely]] case IncompleteData:", "case ParseResult::FailureReason::IncompleteData:")
           srv = srv.replace("case SchemaMismatch:", "case ParseResult::FailureReason::SchemaMismatch:")
           srv = srv.replace("case DataTooLarge:", "case ParseResult::FailureReason::DataTooLarge:")
           srv = srv.replace("[[unlikely]] default:", "default:")
+          srv = srv.replace(
+              "tcpServer->setListenBacklogSize(0);",
+              "#if QT_VERSION >= QT_VERSION_CHECK(6, 3, 0)\n\ttcpServer->setListenBacklogSize(0);\n#endif"
+          )
           Path("src/networking/server.cpp").write_text(srv, encoding="utf-8")
 
           # 7. executor.cpp (C++17 + no WinRT)
@@ -161,8 +165,11 @@ jobs:
         working-directory: repo
         run: |
           cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DENABLE_WINRT_GAMEPAD=OFF -DCMAKE_C_COMPILER="$env:MINGW_BIN/gcc.exe" -DCMAKE_CXX_COMPILER="$env:MINGW_BIN/g++.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --build build --config Release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --install build --prefix dist --config Release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           windeployqt.exe --release --no-translations dist/bin/VGamepadPC.exe
           foreach ($dll in @("libgcc_s_dw2-1.dll", "libstdc++-6.dll", "libwinpthread-1.dll")) {
             $srcDll = Join-Path $env:MINGW_BIN $dll
