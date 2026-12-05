@@ -30,6 +30,7 @@ jobs:
           cm = cm.replace("set(CMAKE_CXX_STANDARD 20)", "set(CMAKE_CXX_STANDARD 17)")
           cm = cm.replace(
               "find_package(Qt6 REQUIRED COMPONENTS Core Widgets Network)",
+              "include(GNUInstallDirs)\n"
               "find_package(QT NAMES Qt6 Qt5 REQUIRED COMPONENTS Core Widgets Network)\n"
               "find_package(Qt${QT_VERSION_MAJOR} REQUIRED COMPONENTS Core Widgets Network)\n"
               "option(ENABLE_WINRT_GAMEPAD \"Enable Win10+ WinRT Gamepad\" OFF)"
@@ -162,8 +163,7 @@ jobs:
           cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DENABLE_WINRT_GAMEPAD=OFF -DCMAKE_C_COMPILER="$env:MINGW_BIN/gcc.exe" -DCMAKE_CXX_COMPILER="$env:MINGW_BIN/g++.exe"
           cmake --build build --config Release
           cmake --install build --prefix dist --config Release
-          $qtBin = Join-Path $env:Qt5_Dir "bin"
-          & "$qtBin\windeployqt.exe" --release --no-translations dist/bin/VGamepadPC.exe
+          windeployqt.exe --release --no-translations dist/bin/VGamepadPC.exe
           foreach ($dll in @("libgcc_s_dw2-1.dll", "libstdc++-6.dll", "libwinpthread-1.dll")) {
             $srcDll = Join-Path $env:MINGW_BIN $dll
             if (Test-Path $srcDll) { Copy-Item -Force $srcDll dist/bin/ }
